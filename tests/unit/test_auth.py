@@ -79,7 +79,7 @@ class TestDashboards:
         self, auth_client: AuthClient, api_client: ApiClient, apps_client: AppsApiClient
     ) -> AuthService:
         return AuthService(
-            auth_client=auth_client,
+            permission_client=auth_client,
             api_client=api_client,
             apps_client=apps_client,
             cluster_name="default",
@@ -153,7 +153,7 @@ class TestAuthService:
         self, auth_client: AuthClient, api_client: ApiClient, apps_client: AppsApiClient
     ) -> AuthService:
         return AuthService(
-            auth_client=auth_client,
+            permission_client=auth_client,
             api_client=api_client,
             apps_client=apps_client,
             cluster_name="default",

@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator, Iterable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 
-from aiohttp import ClientError
+from aiohttp import ClientError, ClientResponseError
 from aiohttp.web import HTTPBadGateway
 from apolo_apps_client import AppsApiClient
 from multidict import MultiMapping
@@ -76,7 +76,12 @@ class AdminPermissions:
                 [asdict(permission) for permission in permissions],
             )
         except (ClientError, TimeoutError, ValueError, KeyError, TypeError) as exc:
-            logger.warning("Admin could not evaluate permissions", exc_info=True)
+            status = exc.status if isinstance(exc, ClientResponseError) else None
+            logger.warning(
+                "Admin could not evaluate permissions (%s, HTTP status %s)",
+                type(exc).__name__,
+                status,
+            )
             raise HTTPBadGateway() from exc
         return [
             Permission(str(permission.uri), permission.action.value)
@@ -102,12 +107,12 @@ async def create_permission_client(
 class AuthService:
     def __init__(
         self,
-        auth_client: PermissionClient,
+        permission_client: PermissionClient,
         api_client: ApiClient,
         apps_client: AppsApiClient,
         cluster_name: str,
     ) -> None:
-        self._auth_client = auth_client
+        self._permission_client = permission_client
         self._api_client = api_client
         self._apps_client = apps_client
         self._cluster_name = cluster_name
@@ -120,7 +125,7 @@ class AuthService:
             logger.warning("user %r doesn't have any permission to check", user_name)
             return True
         logger.info("checking user %r has permissions %r", user_name, permissions)
-        missing_permissions = await self._auth_client.get_missing_permissions(
+        missing_permissions = await self._permission_client.get_missing_permissions(
             user_name, permissions
         )
         if missing_permissions:

@@ -109,6 +109,25 @@ class MetricsExporterConfig:
     azure_prices_url: URL = URL("https://prices.azure.com")
 
 
+def _parse_admin_url(value: str | None) -> pydantic.HttpUrl | None:
+    if not value:
+        return None
+    msg = "Platform Admin URL must be an HTTP or HTTPS URL with a host."
+    try:
+        url = URL(value)
+    except ValueError:
+        raise ValueError(msg) from None
+    if url.scheme not in ("http", "https") or not url.raw_host:
+        raise ValueError(msg)
+    if url.raw_user is not None or url.raw_password is not None:
+        msg = "Platform Admin URL must not contain credentials."
+        raise ValueError(msg)
+    try:
+        return pydantic.HttpUrl(str(url))
+    except pydantic.ValidationError:
+        raise ValueError(msg) from None
+
+
 class MetricsApiConfig(BaseSettings):
     model_config = SettingsConfigDict(
         env_nested_delimiter="__", hide_input_in_errors=True
@@ -126,23 +145,22 @@ class MetricsApiConfig(BaseSettings):
         token: str = pydantic.Field(repr=False)
         admin_url: pydantic.HttpUrl | None = pydantic.Field(default=None, repr=False)
 
-        @pydantic.field_validator("admin_url", mode="before")
-        @classmethod
-        def normalize_admin_url(cls, value: object) -> object:
-            return None if value == "" else value
-
-        @pydantic.field_validator("admin_url")
+        @pydantic.field_validator(
+            "admin_url", mode="plain", json_schema_input_type=pydantic.HttpUrl | None
+        )
         @classmethod
         def validate_admin_url(
-            cls, url: pydantic.HttpUrl | None, info: pydantic.ValidationInfo
+            cls, value: object, info: pydantic.ValidationInfo
         ) -> pydantic.HttpUrl | None:
-            if url is not None:
-                if url.username is not None or url.password is not None:
-                    msg = "Platform Admin URL must not contain credentials."
-                    raise ValueError(msg)
-                if info.data.get("auth_url") is None:
-                    msg = "Platform Auth URL is required with a Platform Admin URL."
-                    raise ValueError(msg)
+            if value is None:
+                return None
+            if not isinstance(value, (str, pydantic.HttpUrl)):
+                msg = "Platform Admin URL must be a URL string."
+                raise ValueError(msg)
+            url = _parse_admin_url(str(value))
+            if url is not None and info.data.get("auth_url") is None:
+                msg = "Platform Auth URL is required with a Platform Admin URL."
+                raise ValueError(msg)
             return url
 
         @property
@@ -256,20 +274,8 @@ class EnvironConfigFactory:
         )
 
     def _get_admin_url(self) -> URL | None:
-        value = self._environ.get("NP_ADMIN_URL")
-        if not value:
-            return None
-        msg = "NP_ADMIN_URL must be an HTTP or HTTPS URL with a host."
-        try:
-            url = URL(value)
-        except ValueError:
-            raise ValueError(msg) from None
-        if url.scheme not in ("http", "https") or not url.raw_host:
-            raise ValueError(msg)
-        if url.raw_user is not None or url.raw_password is not None:
-            msg = "NP_ADMIN_URL must not contain credentials."
-            raise ValueError(msg)
-        return url
+        url = _parse_admin_url(self._environ.get("NP_ADMIN_URL"))
+        return URL(str(url)) if url is not None else None
 
     def _create_server(self) -> ServerConfig:
         return ServerConfig(

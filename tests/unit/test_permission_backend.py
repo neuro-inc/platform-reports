@@ -44,7 +44,9 @@ async def upstream(
         )
         if decision_status == 502:
             # This response means the service account cannot perform the check.
-            return web.json_response({"error": "Forbidden"}, status=403)
+            return web.json_response(
+                {"error": "Sensitive upstream details"}, status=403
+            )
         missing = payload if decision_status == 403 else []
         return web.json_response(
             {"missing": missing},
@@ -63,11 +65,22 @@ async def upstream(
     return server.make_url("/"), auth_verification, permission_check
 
 
-@pytest.mark.parametrize("admin_enabled", [False, True], ids=["auth", "admin"])
-@pytest.mark.parametrize("decision_status", [200, 401, 403])
+@pytest.mark.parametrize(
+    ("admin_enabled", "decision_status"),
+    [
+        (False, 200),
+        (False, 401),
+        (False, 403),
+        (True, 200),
+        (True, 401),
+        (True, 403),
+        (True, 502),
+    ],
+)
 async def test_metrics_api_permissions(
     aiohttp_client: AiohttpClient,
     upstream: tuple[URL, Mock, Mock],
+    caplog: pytest.LogCaptureFixture,
     *,
     admin_enabled: bool,
     decision_status: int,
@@ -114,6 +127,10 @@ async def test_metrics_api_permissions(
                 "Bearer service-token",
                 [CLUSTER_READ],
             )
+
+        if decision_status == 502:
+            assert "ClientResponseError, HTTP status 403" in caplog.text
+            assert "Sensitive upstream details" not in caplog.text
 
         if decision_status == 200:
             usage.assert_awaited_once()

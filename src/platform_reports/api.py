@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequenc
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from dataclasses import asdict
 from decimal import Decimal
+from functools import partial
 from textwrap import dedent
 
 import aiobotocore.session
@@ -96,7 +97,8 @@ PROMETHEUS_CLIENT_APP_KEY = aiohttp.web.AppKey(
 )
 GRAFANA_CLIENT_APP_KEY = aiohttp.web.AppKey("grafana_client", aiohttp.ClientSession)
 AUTH_SERVICE_APP_KEY = aiohttp.web.AppKey("auth_service", AuthService)
-PERMISSION_CLIENT_APP_KEY = aiohttp.web.AppKey[PermissionClient]("permission_client")
+PermissionCheck = Callable[[Request, Sequence[Permission]], Awaitable[None]]
+CHECK_PERMISSIONS_APP_KEY = aiohttp.web.AppKey[PermissionCheck]("check_permissions")
 METRICS_API_CONFIG_APP_KEY = aiohttp.web.AppKey("config", MetricsApiConfig)
 METRICS_SERVICE_APP_KEY = aiohttp.web.AppKey("metrics_service", MetricsService)
 
@@ -396,20 +398,9 @@ class MetricsApiHandler:
     @request_schema(PostCreditsUsageRequestSchema())
     @response_schema(PostCreditsUsageResponseSchema(many=True))
     async def handle_post_credits_usage(self, request: Request) -> Response:
-        permissions = [Permission(f"cluster://{self._config.cluster_name}", "read")]
-        permission_client = self._app.get(PERMISSION_CLIENT_APP_KEY)
-        if permission_client is None:
-            await check_permissions(request, permissions)
-        else:
-            user_name = await check_authorized(request)
-            missing = await permission_client.get_missing_permissions(
-                user_name, permissions
-            )
-            if missing:
-                raise HTTPForbidden(
-                    text=json.dumps({"missing": [asdict(p) for p in missing]}),
-                    content_type="application/json",
-                )
+        await self._app[CHECK_PERMISSIONS_APP_KEY](
+            request, [Permission(f"cluster://{self._config.cluster_name}", "read")]
+        )
         request_data: PostCreditsUsageRequest = request["data"]
         usage = await self._metrics_service.get_credits_usage(
             GetCreditsUsageRequest(
@@ -422,6 +413,21 @@ class MetricsApiHandler:
         )
         response_schema = PostCreditsUsageResponseSchema(many=True)
         return json_response(response_schema.dump(usage), status=HTTPOk.status_code)
+
+
+async def _check_admin_permissions(
+    request: Request,
+    permissions: Sequence[Permission],
+    *,
+    permission_client: PermissionClient,
+) -> None:
+    user_name = await check_authorized(request)
+    missing = await permission_client.get_missing_permissions(user_name, permissions)
+    if missing:
+        raise HTTPForbidden(
+            text=json.dumps({"missing": [asdict(p) for p in missing]}),
+            content_type="application/json",
+        )
 
 
 def _get_user_name(request: Request, access_token_cookie_names: Sequence[str]) -> str:
@@ -687,7 +693,7 @@ def create_prometheus_proxy_app(
             )
 
             auth_service = AuthService(
-                auth_client=permission_client,
+                permission_client=permission_client,
                 api_client=api_client,
                 apps_client=apps_client,
                 cluster_name=config.cluster_name,
@@ -736,7 +742,7 @@ def create_grafana_proxy_app(config: GrafanaProxyConfig) -> aiohttp.web.Applicat
             )
 
             auth_service = AuthService(
-                auth_client=permission_client,
+                permission_client=permission_client,
                 api_client=api_client,
                 apps_client=apps_client,
                 cluster_name=config.cluster_name,
@@ -768,12 +774,18 @@ def create_metrics_api_app(config: MetricsApiConfig) -> aiohttp.web.Application:
                 AuthClient(config.platform.auth_yarl_url, config.platform.token)
             )
             await setup_security(app, auth_client)
+            permission_check: PermissionCheck = check_permissions
             if (admin_url := config.platform.admin_yarl_url) is not None:
-                app[PERMISSION_CLIENT_APP_KEY] = await exit_stack.enter_async_context(
+                permission_client = await exit_stack.enter_async_context(
                     create_permission_client(
                         config.platform.auth_yarl_url, config.platform.token, admin_url
                     )
                 )
+
+                permission_check = partial(
+                    _check_admin_permissions, permission_client=permission_client
+                )
+            app[CHECK_PERMISSIONS_APP_KEY] = permission_check
 
             LOGGER.info("Initializing Config client")
             config_client = await exit_stack.enter_async_context(

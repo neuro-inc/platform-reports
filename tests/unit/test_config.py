@@ -299,25 +299,48 @@ class TestEnvironConfigFactory:
             )
         assert "test-token" not in str(error.value)
 
-    def test_metrics_api_rejects_admin_url_credentials(self) -> None:
+    @pytest.mark.parametrize(
+        ("admin_url", "error_message"),
+        [
+            ("http:/platform-admin/apis/admin/v1", "must be an HTTP"),
+            ("http://platform admin/apis/admin/v1", "must be an HTTP"),
+            ("http://admin:secret@platform-admin", "must not contain credentials"),
+        ],
+    )
+    def test_metrics_api_rejects_invalid_admin_url(
+        self, admin_url: str, error_message: str
+    ) -> None:
         os.environ["PLATFORM__AUTH_URL"] = "http://platform-auth"
         os.environ["PLATFORM__CONFIG_URL"] = "http://platform-config"
-        os.environ["PLATFORM__ADMIN_URL"] = "http://admin:secret@platform-admin"
+        os.environ["PLATFORM__ADMIN_URL"] = admin_url
         os.environ["PLATFORM__TOKEN"] = "test-token"
         os.environ["PROMETHEUS_URL"] = "http://prometheus"
         os.environ["CLUSTER_NAME"] = "default"
 
-        with pytest.raises(
-            pydantic.ValidationError, match="must not contain credentials"
-        ) as error:
+        with pytest.raises(pydantic.ValidationError, match=error_message) as error:
             MetricsApiConfig()  # type: ignore
         assert "secret" not in str(error.value)
         assert "test-token" not in str(error.value)
 
+    def test_metrics_api_rejects_non_string_admin_url(self) -> None:
+        with pytest.raises(
+            pydantic.ValidationError, match="must be a URL string"
+        ) as error:
+            MetricsApiConfig.PlatformConfig.model_validate(
+                {
+                    "auth_url": "http://platform-auth",
+                    "config_url": None,
+                    "token": "test-token",
+                    "admin_url": b"http://admin:secret@platform-admin",
+                }
+            )
+        assert "secret" not in str(error.value)
+
     @pytest.mark.parametrize(
         ("admin_url", "error_message"),
         [
-            ("platform-admin", "NP_ADMIN_URL must be an HTTP"),
+            ("http:/platform-admin/apis/admin/v1", "must be an HTTP"),
+            ("http://platform admin/apis/admin/v1", "must be an HTTP"),
             ("http://admin:secret@platform-admin", "must not contain credentials"),
         ],
     )

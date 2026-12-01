@@ -1,4 +1,5 @@
 platform:
+  adminUrl: ""
   accessTokenCookieNames: sat,dat
   token: {}
 

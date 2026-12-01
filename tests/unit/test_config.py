@@ -122,14 +122,16 @@ class TestEnvironConfigFactory:
         )
 
     def test_create_prometheus_proxy_custom(self) -> None:
+        admin_url = URL("http://platform-admin/apis/admin/v1?access_token=secret")
         env = {
+            "NP_ADMIN_URL": str(admin_url),
             "NP_CLUSTER_NAME": "default",
             "NP_AUTH_ACCESS_TOKEN_COOKIE_NAMES": "sat,dat",
             "SERVER_HOST": "platform-prometheus-proxy",
             "SERVER_PORT": "80",
             "PROMETHEUS_URL": "http://prometheus:9090",
             "NP_AUTH_URL": "https://dev.neu.ro",
-            "NP_TOKEN": "token",
+            "NP_TOKEN": "test-service-token",
             "NP_API_URL": "https://dev.neu.ro/api/v1",
             "NP_APPS_URL": "https://dev.neu.ro/apis/apps",
         }
@@ -139,18 +141,21 @@ class TestEnvironConfigFactory:
         assert result == PrometheusProxyConfig(
             cluster_name="default",
             access_token_cookie_names=["sat", "dat"],
+            admin_url=admin_url,
             server=ServerConfig(host="platform-prometheus-proxy", port=80),
             prometheus_url=URL("http://prometheus:9090"),
             platform_auth=PlatformAuthConfig(
-                url=URL("https://dev.neu.ro"), token="token"
+                url=URL("https://dev.neu.ro"), token="test-service-token"
             ),
             platform_api=PlatformServiceConfig(
-                url=URL("https://dev.neu.ro/api/v1"), token="token"
+                url=URL("https://dev.neu.ro/api/v1"), token="test-service-token"
             ),
             platform_apps=AppsClientConfig(
-                url="https://dev.neu.ro/apis/apps", token="token"
+                url="https://dev.neu.ro/apis/apps", token="test-service-token"
             ),
         )
+        assert "secret" not in repr(result)
+        assert "test-service-token" not in repr(result)
 
     def test_create_grafana_proxy_defaults(self) -> None:
         env = {
@@ -180,14 +185,16 @@ class TestEnvironConfigFactory:
         )
 
     def test_create_grafana_proxy_custom(self) -> None:
+        admin_url = URL("http://platform-admin/apis/admin/v1?access_token=secret")
         env = {
+            "NP_ADMIN_URL": str(admin_url),
             "NP_CLUSTER_NAME": "default",
             "NP_AUTH_ACCESS_TOKEN_COOKIE_NAMES": "sat,dat",
             "SERVER_HOST": "platform-grafana-proxy",
             "SERVER_PORT": "80",
             "GRAFANA_URL": "http://grafana:3000",
             "NP_AUTH_URL": "https://dev.neu.ro",
-            "NP_TOKEN": "token",
+            "NP_TOKEN": "test-service-token",
             "NP_API_URL": "https://dev.neu.ro/api/v1",
             "NP_APPS_URL": "https://dev.neu.ro/apis/apps",
         }
@@ -197,18 +204,21 @@ class TestEnvironConfigFactory:
         assert result == GrafanaProxyConfig(
             cluster_name="default",
             access_token_cookie_names=["sat", "dat"],
+            admin_url=admin_url,
             server=ServerConfig(host="platform-grafana-proxy", port=80),
             grafana_url=URL("http://grafana:3000"),
             platform_auth=PlatformAuthConfig(
-                url=URL("https://dev.neu.ro"), token="token"
+                url=URL("https://dev.neu.ro"), token="test-service-token"
             ),
             platform_api=PlatformServiceConfig(
-                url=URL("https://dev.neu.ro/api/v1"), token="token"
+                url=URL("https://dev.neu.ro/api/v1"), token="test-service-token"
             ),
             platform_apps=AppsClientConfig(
-                url="https://dev.neu.ro/apis/apps", token="token"
+                url="https://dev.neu.ro/apis/apps", token="test-service-token"
             ),
         )
+        assert "secret" not in repr(result)
+        assert "test-service-token" not in repr(result)
 
     def test_create_kube(self) -> None:
         env = {
@@ -267,3 +277,63 @@ class TestEnvironConfigFactory:
         config = MetricsApiConfig()  # type: ignore
 
         assert config.server == MetricsApiConfig.Server(host="127.0.0.1", port=9090)
+
+        admin_url = URL("http://platform-admin/apis/admin/v1?access_token=secret")
+        os.environ["PLATFORM__ADMIN_URL"] = str(admin_url)
+        config = MetricsApiConfig()  # type: ignore
+        assert config.platform.admin_yarl_url == admin_url
+        assert "secret" not in repr(config)
+        os.environ["PLATFORM__ADMIN_URL"] = ""
+        config = MetricsApiConfig()  # type: ignore
+        assert config.platform.admin_yarl_url is None
+
+    def test_metrics_api_requires_auth_url_with_admin(self) -> None:
+        with pytest.raises(
+            pydantic.ValidationError, match="Platform Auth URL is required"
+        ) as error:
+            MetricsApiConfig.PlatformConfig(
+                auth_url=None,
+                config_url=None,
+                token="test-token",
+                admin_url=pydantic.HttpUrl("http://platform-admin"),
+            )
+        assert "test-token" not in str(error.value)
+
+    def test_metrics_api_rejects_admin_url_credentials(self) -> None:
+        os.environ["PLATFORM__AUTH_URL"] = "http://platform-auth"
+        os.environ["PLATFORM__CONFIG_URL"] = "http://platform-config"
+        os.environ["PLATFORM__ADMIN_URL"] = "http://admin:secret@platform-admin"
+        os.environ["PLATFORM__TOKEN"] = "test-token"
+        os.environ["PROMETHEUS_URL"] = "http://prometheus"
+        os.environ["CLUSTER_NAME"] = "default"
+
+        with pytest.raises(
+            pydantic.ValidationError, match="must not contain credentials"
+        ) as error:
+            MetricsApiConfig()  # type: ignore
+        assert "secret" not in str(error.value)
+        assert "test-token" not in str(error.value)
+
+    @pytest.mark.parametrize(
+        ("admin_url", "error_message"),
+        [
+            ("platform-admin", "NP_ADMIN_URL must be an HTTP"),
+            ("http://admin:secret@platform-admin", "must not contain credentials"),
+        ],
+    )
+    def test_proxy_rejects_invalid_admin_url(
+        self, admin_url: str, error_message: str
+    ) -> None:
+        environ = {
+            "NP_CLUSTER_NAME": "default",
+            "NP_AUTH_ACCESS_TOKEN_COOKIE_NAMES": "sat,dat",
+            "GRAFANA_URL": "http://grafana:3000",
+            "NP_AUTH_URL": "http://platform-auth",
+            "NP_TOKEN": "token",
+            "NP_API_URL": "http://platform-api",
+            "NP_APPS_URL": "http://platform-apps",
+            "NP_ADMIN_URL": admin_url,
+        }
+        with pytest.raises(ValueError, match=error_message) as error:
+            EnvironConfigFactory(environ).create_grafana_proxy()
+        assert "secret" not in str(error.value)

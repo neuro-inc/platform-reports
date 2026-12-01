@@ -3,11 +3,17 @@ from __future__ import annotations
 import enum
 import logging
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import AsyncIterator, Iterable, Sequence
+from contextlib import asynccontextmanager
+from dataclasses import asdict
 
+from aiohttp import ClientError
+from aiohttp.web import HTTPBadGateway
 from apolo_apps_client import AppsApiClient
 from multidict import MultiMapping
+from neuro_admin_client import AdminClient
 from neuro_auth_client import AuthClient, Permission
+from yarl import URL
 
 from .platform_api_client import ApiClient
 from .prometheus_query_parser import (
@@ -57,10 +63,46 @@ class Matcher(str, enum.Enum):
     SERVICE_LABEL = "label_service"
 
 
+class AdminPermissions:
+    def __init__(self, client: AdminClient) -> None:
+        self._client = client
+
+    async def get_missing_permissions(
+        self, user_name: str, permissions: Sequence[Permission]
+    ) -> Sequence[Permission]:
+        try:
+            missing = await self._client.get_missing_permissions(
+                user_name,
+                [asdict(permission) for permission in permissions],
+            )
+        except (ClientError, TimeoutError, ValueError, KeyError, TypeError) as exc:
+            logger.warning("Admin could not evaluate permissions", exc_info=True)
+            raise HTTPBadGateway() from exc
+        return [
+            Permission(str(permission.uri), permission.action.value)
+            for permission in missing
+        ]
+
+
+PermissionClient = AuthClient | AdminPermissions
+
+
+@asynccontextmanager
+async def create_permission_client(
+    auth_url: URL | None, token: str, admin_url: URL | None
+) -> AsyncIterator[PermissionClient]:
+    if admin_url is None:
+        async with AuthClient(auth_url, token) as auth_client:
+            yield auth_client
+    else:
+        async with AdminClient(base_url=admin_url, service_token=token) as admin_client:
+            yield AdminPermissions(admin_client)
+
+
 class AuthService:
     def __init__(
         self,
-        auth_client: AuthClient,
+        auth_client: PermissionClient,
         api_client: ApiClient,
         apps_client: AppsApiClient,
         cluster_name: str,

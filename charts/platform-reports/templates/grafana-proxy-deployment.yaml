@@ -47,6 +47,10 @@ spec:
               value: http://grafana:80
             - name: NP_AUTH_URL
               value: {{ .Values.platform.authUrl | quote }}
+            {{- with .Values.platform.adminUrl }}
+            - name: NP_ADMIN_URL
+              value: {{ . | quote }}
+            {{- end }}
             - name: NP_API_URL
               value: {{ .Values.platform.apiUrl | quote }}
             - name: NP_APPS_URL

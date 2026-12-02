@@ -33,6 +33,10 @@ spec:
               value: {{ .Values.prometheus.url }}
             - name: PLATFORM__AUTH_URL
               value: {{ .Values.platform.authUrl | quote }}
+            {{- with .Values.platform.adminUrl }}
+            - name: PLATFORM__ADMIN_URL
+              value: {{ . | quote }}
+            {{- end }}
             - name: PLATFORM__CONFIG_URL
               value: {{ .Values.platform.configUrl | quote }}
             - name: PLATFORM__TOKEN

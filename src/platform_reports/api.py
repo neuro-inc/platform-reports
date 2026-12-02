@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
+from dataclasses import asdict
 from decimal import Decimal
+from functools import partial
 from textwrap import dedent
 
 import aiobotocore.session
@@ -30,6 +33,7 @@ from aiohttp_apispec import (
     setup_aiohttp_apispec,
     validation_middleware,
 )
+from aiohttp_security import check_authorized
 from apolo_apps_client import AppsApiClient
 from jose import jwt
 from multidict import CIMultiDict, MultiMapping
@@ -41,7 +45,7 @@ from yarl import URL
 
 from platform_reports import __version__
 
-from .auth import AuthService
+from .auth import AuthService, PermissionClient, create_permission_client
 from .cluster import RefreshableClusterHolder
 from .config import (
     EnvironConfigFactory,
@@ -93,6 +97,8 @@ PROMETHEUS_CLIENT_APP_KEY = aiohttp.web.AppKey(
 )
 GRAFANA_CLIENT_APP_KEY = aiohttp.web.AppKey("grafana_client", aiohttp.ClientSession)
 AUTH_SERVICE_APP_KEY = aiohttp.web.AppKey("auth_service", AuthService)
+PermissionCheck = Callable[[Request, Sequence[Permission]], Awaitable[None]]
+CHECK_PERMISSIONS_APP_KEY = aiohttp.web.AppKey[PermissionCheck]("check_permissions")
 METRICS_API_CONFIG_APP_KEY = aiohttp.web.AppKey("config", MetricsApiConfig)
 METRICS_SERVICE_APP_KEY = aiohttp.web.AppKey("metrics_service", MetricsService)
 
@@ -392,7 +398,7 @@ class MetricsApiHandler:
     @request_schema(PostCreditsUsageRequestSchema())
     @response_schema(PostCreditsUsageResponseSchema(many=True))
     async def handle_post_credits_usage(self, request: Request) -> Response:
-        await check_permissions(
+        await self._app[CHECK_PERMISSIONS_APP_KEY](
             request, [Permission(f"cluster://{self._config.cluster_name}", "read")]
         )
         request_data: PostCreditsUsageRequest = request["data"]
@@ -407,6 +413,21 @@ class MetricsApiHandler:
         )
         response_schema = PostCreditsUsageResponseSchema(many=True)
         return json_response(response_schema.dump(usage), status=HTTPOk.status_code)
+
+
+async def _check_admin_permissions(
+    request: Request,
+    permissions: Sequence[Permission],
+    *,
+    permission_client: PermissionClient,
+) -> None:
+    user_name = await check_authorized(request)
+    missing = await permission_client.get_missing_permissions(user_name, permissions)
+    if missing:
+        raise HTTPForbidden(
+            text=json.dumps({"missing": [asdict(p) for p in missing]}),
+            content_type="application/json",
+        )
 
 
 def _get_user_name(request: Request, access_token_cookie_names: Sequence[str]) -> str:
@@ -652,9 +673,13 @@ def create_prometheus_proxy_app(
         async with AsyncExitStack() as exit_stack:
             api_v1_app[PROMETHEUS_PROXY_APP_KEY] = config
 
-            LOGGER.info("Initializing Auth client")
-            auth_client = await exit_stack.enter_async_context(
-                AuthClient(config.platform_auth.url, config.platform_auth.token)
+            LOGGER.info("Initializing permission client")
+            permission_client = await exit_stack.enter_async_context(
+                create_permission_client(
+                    config.platform_auth.url,
+                    config.platform_auth.token,
+                    config.admin_url,
+                )
             )
 
             LOGGER.info("Initializing Api client")
@@ -668,7 +693,7 @@ def create_prometheus_proxy_app(
             )
 
             auth_service = AuthService(
-                auth_client=auth_client,
+                permission_client=permission_client,
                 api_client=api_client,
                 apps_client=apps_client,
                 cluster_name=config.cluster_name,
@@ -697,9 +722,13 @@ def create_grafana_proxy_app(config: GrafanaProxyConfig) -> aiohttp.web.Applicat
         async with AsyncExitStack() as exit_stack:
             app[GRAFANA_PROXY_APP_KEY] = config
 
-            LOGGER.info("Initializing Auth client")
-            auth_client = await exit_stack.enter_async_context(
-                AuthClient(config.platform_auth.url, config.platform_auth.token)
+            LOGGER.info("Initializing permission client")
+            permission_client = await exit_stack.enter_async_context(
+                create_permission_client(
+                    config.platform_auth.url,
+                    config.platform_auth.token,
+                    config.admin_url,
+                )
             )
 
             LOGGER.info("Initializing Api client")
@@ -713,7 +742,7 @@ def create_grafana_proxy_app(config: GrafanaProxyConfig) -> aiohttp.web.Applicat
             )
 
             auth_service = AuthService(
-                auth_client=auth_client,
+                permission_client=permission_client,
                 api_client=api_client,
                 apps_client=apps_client,
                 cluster_name=config.cluster_name,
@@ -745,6 +774,18 @@ def create_metrics_api_app(config: MetricsApiConfig) -> aiohttp.web.Application:
                 AuthClient(config.platform.auth_yarl_url, config.platform.token)
             )
             await setup_security(app, auth_client)
+            permission_check: PermissionCheck = check_permissions
+            if (admin_url := config.platform.admin_yarl_url) is not None:
+                permission_client = await exit_stack.enter_async_context(
+                    create_permission_client(
+                        config.platform.auth_yarl_url, config.platform.token, admin_url
+                    )
+                )
+
+                permission_check = partial(
+                    _check_admin_permissions, permission_client=permission_client
+                )
+            app[CHECK_PERMISSIONS_APP_KEY] = permission_check
 
             LOGGER.info("Initializing Config client")
             config_client = await exit_stack.enter_async_context(

@@ -3,11 +3,16 @@ from __future__ import annotations
 import enum
 import logging
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import AsyncIterator, Iterable, Sequence
+from contextlib import asynccontextmanager
 
+from aiohttp import ClientError, ClientResponseError
+from aiohttp.web import HTTPBadGateway
 from apolo_apps_client import AppsApiClient
 from multidict import MultiMapping
+from neuro_admin_client import AdminClient, Permission as AdminPermission
 from neuro_auth_client import AuthClient, Permission
+from yarl import URL
 
 from .platform_api_client import ApiClient
 from .prometheus_query_parser import (
@@ -57,15 +62,63 @@ class Matcher(str, enum.Enum):
     SERVICE_LABEL = "label_service"
 
 
+class AdminPermissions:
+    def __init__(self, client: AdminClient) -> None:
+        self._client = client
+
+    async def get_missing_permissions(
+        self, user_name: str, permissions: Sequence[Permission]
+    ) -> Sequence[Permission]:
+        try:
+            # Admin rejects raw delimiters, including empty queries and fragments.
+            if any("?" in perm.uri or "#" in perm.uri for perm in permissions):
+                msg = "Permission URIs must not contain a query or fragment."
+                raise ValueError(msg)
+            missing = await self._client.get_missing_user_permissions(
+                user_name,
+                [
+                    AdminPermission(permission.uri, permission.action)
+                    for permission in permissions
+                ],
+            )
+        except (ClientError, TimeoutError, ValueError, KeyError, TypeError) as exc:
+            status = exc.status if isinstance(exc, ClientResponseError) else None
+            logger.warning(
+                "Admin could not evaluate permissions (%s, HTTP status %s)",
+                type(exc).__name__,
+                status,
+            )
+            raise HTTPBadGateway() from exc
+        return [
+            Permission(str(permission.uri), permission.action.value)
+            for permission in missing
+        ]
+
+
+PermissionClient = AuthClient | AdminPermissions
+
+
+@asynccontextmanager
+async def create_permission_client(
+    auth_url: URL | None, token: str, admin_url: URL | None
+) -> AsyncIterator[PermissionClient]:
+    if admin_url is None:
+        async with AuthClient(auth_url, token) as auth_client:
+            yield auth_client
+    else:
+        async with AdminClient(base_url=admin_url, service_token=token) as admin_client:
+            yield AdminPermissions(admin_client)
+
+
 class AuthService:
     def __init__(
         self,
-        auth_client: AuthClient,
+        permission_client: PermissionClient,
         api_client: ApiClient,
         apps_client: AppsApiClient,
         cluster_name: str,
     ) -> None:
-        self._auth_client = auth_client
+        self._permission_client = permission_client
         self._api_client = api_client
         self._apps_client = apps_client
         self._cluster_name = cluster_name
@@ -78,7 +131,7 @@ class AuthService:
             logger.warning("user %r doesn't have any permission to check", user_name)
             return True
         logger.info("checking user %r has permissions %r", user_name, permissions)
-        missing_permissions = await self._auth_client.get_missing_permissions(
+        missing_permissions = await self._permission_client.get_missing_permissions(
             user_name, permissions
         )
         if missing_permissions:

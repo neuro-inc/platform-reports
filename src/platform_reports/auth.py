@@ -5,13 +5,12 @@ import logging
 import re
 from collections.abc import AsyncIterator, Iterable, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import asdict
 
 from aiohttp import ClientError, ClientResponseError
 from aiohttp.web import HTTPBadGateway
 from apolo_apps_client import AppsApiClient
 from multidict import MultiMapping
-from neuro_admin_client import AdminClient
+from neuro_admin_client import AdminClient, Permission as AdminPermission
 from neuro_auth_client import AuthClient, Permission
 from yarl import URL
 
@@ -71,9 +70,16 @@ class AdminPermissions:
         self, user_name: str, permissions: Sequence[Permission]
     ) -> Sequence[Permission]:
         try:
-            missing = await self._client.get_missing_permissions(
+            # Admin rejects raw delimiters, including empty queries and fragments.
+            if any("?" in perm.uri or "#" in perm.uri for perm in permissions):
+                msg = "Permission URIs must not contain a query or fragment."
+                raise ValueError(msg)
+            missing = await self._client.get_missing_user_permissions(
                 user_name,
-                [asdict(permission) for permission in permissions],
+                [
+                    AdminPermission(permission.uri, permission.action)
+                    for permission in permissions
+                ],
             )
         except (ClientError, TimeoutError, ValueError, KeyError, TypeError) as exc:
             status = exc.status if isinstance(exc, ClientResponseError) else None

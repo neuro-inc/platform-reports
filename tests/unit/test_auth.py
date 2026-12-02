@@ -6,15 +6,30 @@ from unittest import mock
 from uuid import uuid4
 
 import pytest
+from aiohttp.web import HTTPBadGateway
 from apolo_apps_client import AppInstance, AppsApiClient
 from multidict import MultiDict
+from neuro_admin_client import AdminClient
 from neuro_auth_client import AuthClient, Permission
 
-from platform_reports.auth import AuthService, Dashboard
+from platform_reports.auth import AdminPermissions, AuthService, Dashboard
 from platform_reports.platform_api_client import ApiClient, Job
 
 
 JOB_ID = "job-00000000-0000-0000-0000-000000000000"
+
+
+@pytest.mark.parametrize("delimiter", ["?", "#"])
+async def test_admin_rejects_raw_permission_uri_delimiters(delimiter: str) -> None:
+    admin = mock.AsyncMock(spec=AdminClient)
+    permissions = AdminPermissions(admin)
+
+    with pytest.raises(HTTPBadGateway):
+        await permissions.get_missing_permissions(
+            "alice", [Permission(f"job://default/org/project{delimiter}", "read")]
+        )
+
+    admin.get_missing_user_permissions.assert_not_awaited()
 
 
 @pytest.fixture

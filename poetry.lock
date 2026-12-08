@@ -2158,20 +2158,21 @@ files = [
 
 [[package]]
 name = "neuro-admin-client"
-version = "26.12.0"
+version = "26.12.4"
 description = "Internal client for Apolo admin service"
 optional = false
 python-versions = ">=3.10"
 groups = ["main"]
 files = [
-    {file = "neuro_admin_client-26.12.0-py3-none-any.whl", hash = "sha256:8b3c74c4469b4dec6027efcbe29279e855f71c99f3dbe2c8136ca5462b089ec6"},
-    {file = "neuro_admin_client-26.12.0.tar.gz", hash = "sha256:6f6e47f24686772008702f0effaeccda5eb10f2d521c72b1a44991e021f0947d"},
+    {file = "neuro_admin_client-26.12.4-py3-none-any.whl", hash = "sha256:dea5af8e827a772a4863dac32f39e3eec0caff8df83bbf50e7885312488e4fe8"},
+    {file = "neuro_admin_client-26.12.4.tar.gz", hash = "sha256:27ffc9e40bd8b66ce7bfc3d15938f7e0a4f0abfcdb94274d595c7207de52a4b6"},
 ]
 
 [package.dependencies]
 aiohttp = {version = ">=3.14.5", extras = ["speedups"]}
 aiohttp-security = ">=0.5.0"
 multidict = ">=7.1.0"
+pydantic = ">=2.12,<3"
 python-jose = ">=3.5.0"
 typing-extensions = ">=4.16.0"
 yarl = ">=1.25.1"
@@ -4026,4 +4027,4 @@ propcache = ">=0.2.1"
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.14,<3.15"
-content-hash = "a490a4317c2b8908d0873ccb99ad851b14fda7c429d3d14c2a0af6ee73f45cb9"
+content-hash = "f1011ab6c14313af070f3ebd163b60ab034195ca6b0328afa54da24a38ca206d"

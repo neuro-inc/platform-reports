@@ -1,0 +1,10 @@
+{
+  "source_revision": "7eb0d10b0632b0b3186b5ccaa4b6e49ff16002ff",
+  "chart_version": "27.1.0-dev.53166320337",
+  "charts": [
+    {
+      "name": "platform-reports",
+      "sha256": "b861804c067452090f25038539f7a43c8b1b9c59759c78c33d570677811a5012"
+    }
+  ]
+}

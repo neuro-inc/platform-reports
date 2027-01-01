@@ -1,0 +1,19 @@
+apiVersion: v2
+appVersion: 27.1.0-dev.53166320337
+dependencies:
+- condition: kubePrometheusStackEnabled
+  name: kube-prometheus-stack
+  repository: https://prometheus-community.github.io/helm-charts
+  version: 54.2.2
+- condition: thanosEnabled
+  name: thanos
+  repository: https://neuro-inc.github.io/helm-charts
+  version: 0.3.23
+- condition: grafanaEnabled
+  name: grafana
+  repository: https://grafana.github.io/helm-charts
+  version: 7.0.11
+description: A Helm chart for platform-reports service
+kubeVersion: '>=1.21.0-0'
+name: platform-reports
+version: 27.1.0-dev.53166320337

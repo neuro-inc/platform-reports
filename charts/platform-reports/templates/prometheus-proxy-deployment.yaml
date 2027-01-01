@@ -1,0 +1,96 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "platformReports.prometheusProxy.fullname" . }}
+  labels: {{ include "platformReports.labels.standard" . | nindent 4 }}
+    service: platform-prometheus-proxy
+spec:
+  replicas: {{ .Values.prometheusProxy.replicas | default 1 }}
+  selector:
+    matchLabels:
+      app: {{ include "platformReports.name" . }}
+      release: {{ .Release.Name | quote }}
+      service: platform-prometheus-proxy
+  template:
+    metadata:
+      labels:
+        app: {{ include "platformReports.name" . }}
+        release: {{ .Release.Name | quote }}
+        service: platform-prometheus-proxy
+      {{- if .Values.secrets }}
+      annotations:
+        checksum/secret: {{ include (print $.Template.BasePath "/secrets.yaml") . | sha256sum }}
+      {{- end }}
+    spec:
+      {{- if .Values.imagePullSecrets }}
+      imagePullSecrets: {{ toYaml .Values.imagePullSecrets | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: proxy
+          image: {{ .Values.image.repository }}:{{ .Values.image.tag }}
+          command: ["prometheus-proxy"]
+          env:
+            {{- if .Values.logLevel }}
+            - name: LOG_LEVEL
+              value: {{ .Values.logLevel }}
+            {{- end }}
+            - name: NP_CLUSTER_NAME
+              value: {{ .Values.platform.clusterName | quote }}
+            - name: PROMETHEUS_URL
+              value: {{ .Values.prometheus.url }}
+            - name: NP_AUTH_URL
+              value: {{ .Values.platform.authUrl | quote }}
+            {{- with .Values.platform.adminUrl }}
+            - name: NP_ADMIN_URL
+              value: {{ . | quote }}
+            {{- end }}
+            - name: NP_API_URL
+              value: {{ .Values.platform.apiUrl | quote }}
+            - name: NP_APPS_URL
+              value: {{ .Values.platform.appsUrl | quote }}
+            - name: NP_TOKEN
+{{- if .Values.platform.token }}
+{{ toYaml .Values.platform.token | indent 14 }}
+{{- end }}
+            - name: NP_AUTH_ACCESS_TOKEN_COOKIE_NAMES
+              value: {{ .Values.platform.accessTokenCookieNames }}
+            {{- if .Values.sentry }}
+            - name: SENTRY_DSN
+              value: {{ .Values.sentry.dsn }}
+            - name: SENTRY_CLUSTER_NAME
+              value: {{ .Values.sentry.clusterName }}
+            - name: SENTRY_APP_NAME
+              value: platform-prometheus-proxy
+            - name: SENTRY_SAMPLE_RATE
+              value: {{ .Values.sentry.sampleRate | default 0 | quote }}
+            {{- end }}
+          {{- if .Values.prometheusProxy.resources }}
+          resources: {{ toYaml .Values.prometheusProxy.resources | nindent 12 }}
+          {{- end }}
+          ports:
+            - containerPort: 8080
+              name: http
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /api/v1/ping
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /api/v1/ping
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 3
+      {{- if .Values.securityContext.enabled }}
+      securityContext:
+        runAsUser: {{ .Values.securityContext.runAsUser }}
+        runAsGroup: {{ .Values.securityContext.runAsGroup }}
+        runAsNonRoot: {{ .Values.securityContext.runAsNonRoot }}
+        fsGroup: {{ .Values.securityContext.fsGroup }}
+        fsGroupChangePolicy: {{ .Values.securityContext.fsGroupChangePolicy}}
+      {{- end }}
+      {{- if .Values.priorityClassName }}
+      priorityClassName: {{ .Values.priorityClassName }}
+      {{- end }}

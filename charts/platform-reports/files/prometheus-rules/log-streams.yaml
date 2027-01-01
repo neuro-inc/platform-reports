@@ -1,0 +1,9 @@
+groups:
+- name: log-streams
+  interval: 1m
+  rules:
+  - record: namespace_app:loki_log_lines:count1m
+    expr: |
+      sum by (namespace, app) (
+        rate(loki_process_custom_log_entries_total[74999ms]) * 60
+      )
